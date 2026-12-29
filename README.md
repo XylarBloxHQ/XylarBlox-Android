@@ -23,7 +23,7 @@ source archive with submodules and SHA256SUMS. The XylarBlox launcher
 downloads the matching engine and verifies its checksum before installation.
 Roblox is installed separately.
 
-## Licence
+## License
 
 Copyright 2026 the XylarBlox Android contributors.
 XylarBlox Android is distributed under the [GNU GPL version 3 or later](LICENSE).

@@ -1,0 +1,129 @@
+//! Stub implementations for every Android symbol XylarBlox does not provide yet.
+//!
+//! A stub records that it was called and returns zero. That makes the first
+//! launch attempt produce a *prioritised* list of what to implement — which is
+//! considerably more useful than a list of everything Roblox references.
+//!
+//! `XYLARBLOX_ANDROID_STUB_ABORT=1` aborts on the first hit instead, for bisecting a
+//! specific failure.
+
+use std::io::Write;
+use std::sync::Mutex;
+
+include!(concat!(env!("OUT_DIR"), "/generated_stubs.rs"));
+
+struct Hits {
+    /// Call count per symbol index.
+    counts: Vec<u32>,
+    /// Symbol indices in first-hit order.
+    order: Vec<usize>,
+}
+
+static HITS: Mutex<Option<Hits>> = Mutex::new(None);
+
+fn abort_on_hit() -> bool {
+    std::env::var_os("XYLARBLOX_ANDROID_STUB_ABORT").is_some()
+}
+
+fn quiet() -> bool {
+    std::env::var_os("XYLARBLOX_ANDROID_STUB_QUIET").is_some()
+}
+
+/// Called by every generated stub.
+pub fn hit(index: usize) -> i64 {
+    let first = {
+        let mut guard = HITS.lock().unwrap_or_else(|e| e.into_inner());
+        let hits = guard.get_or_insert_with(|| Hits { counts: vec![0; SYMBOLS.len()], order: Vec::new() });
+        let first = hits.counts[index] == 0;
+        hits.counts[index] += 1;
+        if first {
+            hits.order.push(index);
+        }
+        first
+    };
+
+    // Once per symbol into the central register, unless returning zero *is* the
+    // documented answer, which is not a gap.
+    let gap = first && !answering_correctly(SYMBOLS[index].0);
+    if gap {
+        crate::unimplemented::record(crate::unimplemented::Kind::LibcStub, SYMBOLS[index].0);
+    }
+    if gap && !quiet() {
+        // Not `eprintln!`, which panics if the launcher reading this pipe has died
+        // and no log line has yet swapped stderr for `/dev/null` (ADR-075).
+        let _ = writeln!(std::io::stderr(), "[stub] {}", SYMBOLS[index].0);
+    }
+    if abort_on_hit() {
+        eprintln!("[stub] XYLARBLOX_ANDROID_STUB_ABORT set — aborting on {}", SYMBOLS[index].0);
+        report();
+        std::process::abort();
+    }
+    if let Some(why) = is_fatal(SYMBOLS[index].0) {
+        fatal(SYMBOLS[index].0, why);
+    }
+    0
+}
+
+/// Symbols where returning `0` is a lie the caller cannot survive, each with what
+/// to tell the person hitting it.
+///
+/// **Empty, which does not mean the danger is gone**: `--lib-dir` without
+/// `--host-libc` still crashes in static initialisers on an unidentified stub (not
+/// `memset`, which the run gets past). Add a symbol only when a run shows the
+/// process dying on it.
+const FATAL: &[(&str, &str)] = &[];
+
+fn is_fatal(symbol: &str) -> Option<&'static str> {
+    FATAL.iter().find(|(name, _)| *name == symbol).map(|(_, why)| *why)
+}
+
+/// Say what happened and stop, rather than returning a lie and crashing later.
+fn fatal(symbol: &str, why: &str) -> ! {
+    eprintln!();
+    eprintln!("[stub] {symbol} is not implemented, and returning a placeholder would crash.");
+    eprintln!("       {why}");
+    eprintln!("       Pass --host-libc to resolve libc from the host, which is what the");
+    eprintln!("       --game-activity path does and why that path does not hit this.");
+    report();
+    // `_exit`: the engine's atexit handlers expect a live Android process.
+    unsafe { libc_exit(1) }
+}
+
+extern "C" {
+    #[link_name = "_exit"]
+    fn libc_exit(status: std::ffi::c_int) -> !;
+}
+
+/// Symbols where a zero return is the contract: zstd's trace hooks, where zero
+/// means tracing is off and `_end` is skipped (`zstd_trace.h`). They stay
+/// stubbed but are not reported as gaps.
+fn answering_correctly(symbol: &str) -> bool {
+    matches!(
+        symbol,
+        "ZSTD_trace_compress_begin"
+            | "ZSTD_trace_decompress_begin"
+            | "ZSTD_trace_compress_end"
+            | "ZSTD_trace_decompress_end"
+    )
+}
+
+pub fn report() {
+    let guard = HITS.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(hits) = guard.as_ref() else {
+        eprintln!("\n=== no stubs were called ===");
+        return;
+    };
+
+    let mut called: Vec<(usize, u32)> = hits.order.iter().map(|&i| (i, hits.counts[i])).collect();
+    called.retain(|&(i, _)| !answering_correctly(SYMBOLS[i].0));
+    called.sort_by_key(|c| std::cmp::Reverse(c.1));
+    if called.is_empty() {
+        eprintln!("\n=== no unanswered stubs were called ===");
+        return;
+    }
+
+    eprintln!("\n=== stubs called: {} distinct of {} ===", called.len(), SYMBOLS.len());
+    for (i, count) in called {
+        eprintln!("  {count:>9}  {}", SYMBOLS[i].0);
+    }
+}

@@ -1,0 +1,18 @@
+[package]
+name = "xylarblox-runtime-core"
+description = "The runtime's end of xylarblox.runtime/1, shared by the Android and Rosemary runtimes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+xylarblox-protocol = { path = "../xylarblox-protocol" }
+serde_json = "1"
+tracing = "0.1"
+
+[dev-dependencies]
+xylarblox-protocol = { path = "../xylarblox-protocol", features = ["conformance"] }

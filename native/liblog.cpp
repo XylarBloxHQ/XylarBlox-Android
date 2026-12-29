@@ -1,0 +1,141 @@
+// Android's liblog: every call becomes a `XYLARBLOX_ANDROID_LOG` line under target
+// `engine` (ADR-075). Nothing parses this channel. C++ because three of the six
+// entry points are variadic.
+
+#include "xylarblox_log.h"
+
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cstddef>
+
+extern "C" {
+
+// android/log.h priorities.
+enum {
+    ANDROID_LOG_UNKNOWN = 0,
+    ANDROID_LOG_DEFAULT,
+    ANDROID_LOG_VERBOSE,
+    ANDROID_LOG_DEBUG,
+    ANDROID_LOG_INFO,
+    ANDROID_LOG_WARN,
+    ANDROID_LOG_ERROR,
+    ANDROID_LOG_FATAL,
+    ANDROID_LOG_SILENT,
+};
+
+} // extern "C"
+
+namespace {
+
+/// The `XYLARBLOX_ANDROID_LOG` level for an Android priority. The default `engine=debug`
+/// matters: INFO hides lines whose absence reads as failure
+/// (docs/analysis/flag-init.md §41). VERBOSE needs `engine=trace`.
+int level_of(int prio) {
+    switch (prio) {
+        case ANDROID_LOG_VERBOSE: return XYLARBLOX_ANDROID_LOG_TRACE;
+        case ANDROID_LOG_DEBUG:   return XYLARBLOX_ANDROID_LOG_DEBUG;
+        case ANDROID_LOG_WARN:    return XYLARBLOX_ANDROID_LOG_WARN;
+        case ANDROID_LOG_ERROR:
+        case ANDROID_LOG_FATAL:   return XYLARBLOX_ANDROID_LOG_ERROR;
+        default:                  return XYLARBLOX_ANDROID_LOG_INFO;
+    }
+}
+
+/// One engine log call, through the client's subscriber as target `engine`,
+/// which stamps it. The tag leads the message; the buffer id is ignored.
+void emit(int prio, const char* tag, const char* text) {
+    int level = level_of(prio);
+    // The engine lists every native flag on every launch, 139 lines that bury
+    // the warnings. Only the listing carries "... "; the provider registration
+    // and the count keep their own level.
+    static const char per_flag[] = "nativeInitializeNativeFlags: ... ";
+    if (text && level > XYLARBLOX_ANDROID_LOG_WARN && strncmp(text, per_flag, sizeof(per_flag) - 1) == 0) {
+        level = XYLARBLOX_ANDROID_LOG_TRACE;
+    }
+    if (!xylarblox_log_enabled(level, "engine")) {
+        return;
+    }
+    char line[4200];
+    snprintf(line, sizeof(line), "%s: %s", tag ? tag : "(no tag)", text ? text : "(null)");
+    xylarblox_log(level, "engine", line);
+}
+
+int __android_log_write(int prio, const char* tag, const char* text) {
+    emit(prio, tag, text);
+    return 1;
+}
+
+int __android_log_buf_write(int /*bufID*/, int prio, const char* tag, const char* text) {
+    // Android routes to main/radio/system/crash buffers. One stream is fine here;
+    // nothing downstream distinguishes them.
+    emit(prio, tag, text);
+    return 1;
+}
+
+int __android_log_vprint(int prio, const char* tag, const char* fmt, va_list ap) {
+    char buf[4096];
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    emit(prio, tag, buf);
+    return 1;
+}
+
+int __android_log_print(int prio, const char* tag, const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int rc = __android_log_vprint(prio, tag, fmt, ap);
+    va_end(ap);
+    return rc;
+}
+
+/// bionic's fatal-assertion path. It does not return, and it must not: as a stub
+/// returning 0 a failed assertion continues with state its author already
+/// declared invalid, and the eventual crash points somewhere unrelated.
+void __android_log_assert(const char* cond, const char* tag, const char* fmt, ...) {
+    char buf[4096];
+    if (fmt) {
+        va_list ap;
+        va_start(ap, fmt);
+        vsnprintf(buf, sizeof(buf), fmt, ap);
+        va_end(ap);
+    } else {
+        snprintf(buf, sizeof(buf), "assertion failed: %s", cond ? cond : "(unknown)");
+    }
+    fprintf(stderr, "\n*** Roblox fatal assertion ***\n");
+    fprintf(stderr, "    tag:       %s\n", tag ? tag : "(no tag)");
+    fprintf(stderr, "    condition: %s\n", cond ? cond : "(none)");
+    fprintf(stderr, "    message:   %s\n", buf);
+    abort();
+}
+
+/// Where bionic stashes a message for the crash reporter to pick up. There is no
+/// crash reporter here, so printing it is strictly more useful.
+void android_set_abort_message(const char* msg) {
+    fprintf(stderr, "[abort-message] %s\n", msg ? msg : "(null)");
+}
+
+} // namespace
+
+/// Table of everything above, for the Rust symbol table.
+///
+/// The functions have internal linkage on purpose: the AOSP linker in the same
+/// binary defines `__android_log_write` and `android_set_abort_message`, and a
+/// second export is a duplicate symbol. Roblox reaches these through this table.
+extern "C" struct XylarBloxSymbol {
+    const char* name;
+    void* addr;
+};
+
+extern "C" const XylarBloxSymbol* xylarblox_liblog_symbols(size_t* count) {
+    static const XylarBloxSymbol table[] = {
+        {"__android_log_write", (void*)&__android_log_write},
+        {"__android_log_buf_write", (void*)&__android_log_buf_write},
+        {"__android_log_print", (void*)&__android_log_print},
+        {"__android_log_vprint", (void*)&__android_log_vprint},
+        {"__android_log_assert", (void*)&__android_log_assert},
+        {"android_set_abort_message", (void*)&android_set_abort_message},
+    };
+    *count = sizeof(table) / sizeof(table[0]);
+    return table;
+}

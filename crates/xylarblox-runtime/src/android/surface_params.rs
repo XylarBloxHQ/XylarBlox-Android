@@ -1,0 +1,57 @@
+//! Re-delivering the surface and platform parameters to a running engine.
+//!
+//! The Java side calls `nativeAppBridgeV2UpdateSurface{App,Game}WithPlatformParams`
+//! whenever a `SurfaceView` it owns changes, well after startup too. XylarBlox
+//! calls them at start (`bin/load/`), again for the app when a session ends
+//! (`game_launch`), and on demand through the development control socket's
+//! `updatesurface` verb. That verb is an experiment: whether a missing delivery
+//! is why WASD and Space do nothing after a join from the app shell's Play
+//! button is `INFERRED` until a client in that state recovers from it.
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::Mutex;
+
+static UPDATE_APP: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+static UPDATE_GAME: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+static GEOMETRY: Mutex<Option<(String, i32, i32)>> = Mutex::new(None);
+
+/// Remember the natives and the arguments `bin/load/` delivered them with, so a
+/// later call builds the same objects.
+pub fn register(app: *mut c_void, game: *mut c_void, assets: &str, width: i32, height: i32) {
+    UPDATE_APP.store(app, Ordering::Relaxed);
+    UPDATE_GAME.store(game, Ordering::Relaxed);
+    if let Ok(mut g) = GEOMETRY.lock() {
+        *g = Some((assets.to_string(), width, height));
+    }
+}
+
+/// Deliver again, on the calling thread, which must be the pump's: the Java side
+/// makes these calls from the main thread. Returns what was called, for the log.
+pub fn redeliver(app: bool, game: bool) -> Vec<String> {
+    let Some((assets, w, h)) = GEOMETRY.lock().ok().and_then(|g| g.clone()) else {
+        return vec!["no natives registered (the engine never reached the start-up delivery)".into()];
+    };
+    let (cw, ch) = crate::android::vulkan::last_extent();
+    let (w, h) = if cw > 0 && ch > 0 { (cw as i32, ch as i32) } else { (w, h) };
+    let mut said = Vec::new();
+    for (which, wanted, ptr, is_game) in [
+        ("app", app, UPDATE_APP.load(Ordering::Relaxed), false),
+        ("game", game, UPDATE_GAME.load(Ordering::Relaxed), true),
+    ] {
+        if !wanted {
+            continue;
+        }
+        if ptr.is_null() {
+            said.push(format!("{which}: not exported by this build"));
+            continue;
+        }
+        // SAFETY: `ptr` was resolved by symbol lookup against the loaded
+        // libroblox.so in `bin/load/` and the library is never unloaded.
+        let r = unsafe { xylarblox_linker_sys::game_activity::appbridge_update_surface(ptr, &assets, w, h, is_game) };
+        said.push(match r {
+            Ok(()) => format!("{which}: delivered at {w}x{h}"),
+            Err(e) => format!("{which}: failed: {e}"),
+        });
+    }
+    said
+}

@@ -1,0 +1,138 @@
+// extern "C" surface over mcpelauncher-linker's C++ API.
+//
+// The linker's own interface takes std::unordered_map<std::string, void*>, which
+// Rust cannot construct. Everything here is a translation of that, and nothing
+// else — no policy, no state. Policy lives in Rust.
+
+#include <mcpelauncher/linker.h>
+
+#include <chrono>
+#include <cstddef>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <unordered_map>
+
+#include "xylarblox_log.h"
+
+extern "C" {
+
+void xylarblox_linker_init() {
+    linker::init();
+}
+
+// names/addrs are parallel arrays of length n. Returns a library handle, or null.
+void* xylarblox_linker_load_library(const char* name, const char* const* names,
+                                  void* const* addrs, size_t n) {
+    std::unordered_map<std::string, void*> symbols;
+    symbols.reserve(n);
+    for (size_t i = 0; i < n; i++) {
+        symbols.emplace(names[i], addrs[i]);
+    }
+    return linker::load_library(name, symbols);
+}
+
+void xylarblox_linker_update_ld_library_path(const char* path) {
+    linker::update_LD_LIBRARY_PATH(path);
+}
+
+void* xylarblox_linker_dlopen(const char* filename, int flags) {
+    // `XYLARBLOX_ANDROID_LOG=linker::dlopen=trace` reports every request and its duration.
+    // It is the only view of which optional backends Roblox looks for (Vulkan,
+    // `libaaudio.so`) and whether a miss fails promptly.
+    static const bool trace = xylarblox_log_enabled(XYLARBLOX_ANDROID_LOG_TRACE, "linker::dlopen");
+    if (!trace) {
+        return linker::dlopen(filename, flags);
+    }
+    auto start = std::chrono::steady_clock::now();
+    void* h = linker::dlopen(filename, flags);
+    auto us = std::chrono::duration_cast<std::chrono::microseconds>(
+                  std::chrono::steady_clock::now() - start)
+                  .count();
+    xylarblox_logf(XYLARBLOX_ANDROID_LOG_TRACE, "linker::dlopen", "dlopen(%s) -> %s in %lldus", filename ? filename : "(null)",
+            h ? "ok" : "NULL", (long long)us);
+    return h;
+}
+
+// EXPERIMENTAL: a split-phase dlopen, to test deferring libroblox.so's ELF
+// constructors past XylarBlox's directory setup (docs/analysis/flag-init.md §26,
+// patches/README.md).
+//
+// **Weak, and it must stay weak**: these live in `patches/0003` and `0004`, not
+// in the submodule, so a strong reference fails to link on a stock checkout.
+extern "C" __attribute__((weak)) void mcpelauncher_defer_next_ctors(int defer);
+extern "C" __attribute__((weak)) void mcpelauncher_run_deferred_ctors(void* handle);
+
+void xylarblox_linker_defer_next_ctors(int defer) {
+    if (mcpelauncher_defer_next_ctors) {
+        mcpelauncher_defer_next_ctors(defer);
+        return;
+    }
+    xylarblox_logf(XYLARBLOX_ANDROID_LOG_WARN, "linker", "constructor deferral unavailable: patches/0003 is not applied");
+}
+
+int xylarblox_linker_defer_available() {
+    return mcpelauncher_defer_next_ctors != nullptr;
+}
+
+void xylarblox_linker_run_deferred_ctors(void* handle) {
+    if (mcpelauncher_run_deferred_ctors) {
+        mcpelauncher_run_deferred_ctors(handle);
+    }
+}
+
+// Linking the Quest build's arm64 objects into an x86-64 process for the
+// translator (docs/vr/dynarmic-design.md §2), from `patches/0006`; weak as
+// above, so a loader without it links and `--guest-arm64` says why it cannot
+// run.
+extern "C" __attribute__((weak)) void mcpelauncher_set_guest_machine(int machine);
+extern "C" __attribute__((weak)) void mcpelauncher_mark_guest(void* handle, int machine);
+extern "C" __attribute__((weak)) size_t mcpelauncher_guest_ctors(void* handle, int* machine,
+                                                                 void** init_func,
+                                                                 void*** init_array);
+
+int xylarblox_linker_set_guest_machine(int machine) {
+    if (!mcpelauncher_set_guest_machine) {
+        return 0;
+    }
+    mcpelauncher_set_guest_machine(machine);
+    return 1;
+}
+
+int xylarblox_linker_mark_guest(void* handle, int machine) {
+    if (!mcpelauncher_mark_guest) {
+        return 0;
+    }
+    mcpelauncher_mark_guest(handle, machine);
+    return 1;
+}
+
+// Returns the DT_INIT_ARRAY length, or (size_t)-1 when the patch is absent.
+size_t xylarblox_linker_guest_ctors(void* handle, int* machine, void** init_func,
+                                  void*** init_array) {
+    if (!mcpelauncher_guest_ctors) {
+        return static_cast<size_t>(-1);
+    }
+    return mcpelauncher_guest_ctors(handle, machine, init_func, init_array);
+}
+
+void* xylarblox_linker_dlsym(void* handle, const char* symbol) {
+    return linker::dlsym(handle, symbol);
+}
+
+const char* xylarblox_linker_dlerror() {
+    return linker::dlerror();
+}
+
+size_t xylarblox_linker_get_library_base(void* handle) {
+    return linker::get_library_base(handle);
+}
+
+void xylarblox_linker_get_library_code_region(void* handle, size_t* base, size_t* size) {
+    size_t b = 0, s = 0;
+    linker::get_library_code_region(handle, b, s);
+    *base = b;
+    *size = s;
+}
+
+} // extern "C"

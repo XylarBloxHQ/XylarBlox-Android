@@ -1,0 +1,144 @@
+//! Whether this connection is one somebody pays for by the megabyte, from NetworkManager's
+//! `Metered` property on the system bus.
+//!
+//! It has five values, and a phone hotspot commonly reports *guess-yes*. **`NO` and `GUESS_NO`
+//! allow a background download; yes, guess-yes, unknown and any unrecognised number count as
+//! metered**. NetworkManager answers guess-no for an ordinary link with no explicit setting, so
+//! holding the download there meant it rarely ran (ADR-015).
+//!
+//! A Flatpak needs `--system-talk-name=org.freedesktop.NetworkManager`, or [`current`] returns
+//! [`Metered::Unknown`]. The `NetworkMonitor` portal needs no grant but reports only a boolean.
+//! `INFERRED` that GLib folds `No`, `GuessNo` and `Unknown` to `false`, so it cannot tell unknown
+//! from no ([ADR-015](../../../docs/adr/ADR-015-fetching-the-roblox-build.md)).
+
+use std::fmt;
+
+/// `NMMetered`, as NetworkManager defines it. [`Metered::Unrecognised`] keeps a value added later
+/// from arriving as `No`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Metered {
+    Unknown,
+    Yes,
+    No,
+    GuessYes,
+    GuessNo,
+    Unrecognised(u32),
+}
+
+impl Metered {
+    /// NetworkManager's numbering, from `NMMetered` in `nm-dbus-interface.h`.
+    pub fn from_nm(value: u32) -> Self {
+        match value {
+            0 => Metered::Unknown,
+            1 => Metered::Yes,
+            2 => Metered::No,
+            3 => Metered::GuessYes,
+            4 => Metered::GuessNo,
+            other => Metered::Unrecognised(other),
+        }
+    }
+
+    /// Whether a download should be held back. "Everything except the two noes", so a new variant
+    /// cannot default to cheap.
+    pub fn is_metered(self) -> bool {
+        !matches!(self, Metered::No | Metered::GuessNo)
+    }
+
+    /// The sentence for a user told their download is waiting, without naming NetworkManager
+    /// ([`Display`](std::fmt::Display) is the diagnostic token). The guesses keep their hedge, so
+    /// nobody is told more than NetworkManager said.
+    pub fn describe(self) -> String {
+        match self {
+            Metered::Unknown => "XylarBlox cannot tell whether this connection is metered".into(),
+            Metered::Yes => "This connection is metered".into(),
+            Metered::No => "This connection is not metered".into(),
+            Metered::GuessYes => "This connection looks metered, such as a phone hotspot".into(),
+            Metered::GuessNo => "This connection is probably not metered, but that is a guess".into(),
+            // Still carries the number. Somebody meeting this has hit a value
+            // added to NetworkManager since this was written, and the number is
+            // the whole of what they need to fix it.
+            Metered::Unrecognised(n) => {
+                format!("XylarBlox does not recognise what this connection reported ({n})")
+            }
+        }
+    }
+}
+
+impl fmt::Display for Metered {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Metered::Unknown => "unknown",
+            Metered::Yes => "yes",
+            Metered::No => "no",
+            Metered::GuessYes => "guess-yes",
+            Metered::GuessNo => "guess-no",
+            Metered::Unrecognised(_) => "unrecognised",
+        })
+    }
+}
+
+const SERVICE: &str = "org.freedesktop.NetworkManager";
+const OBJECT: &str = "/org/freedesktop/NetworkManager";
+
+/// Ask NetworkManager. The error says what could not be reached, for the log: "no system bus" and
+/// "NetworkManager is not running" are different machines to fix.
+pub fn query() -> Result<Metered, String> {
+    let connection =
+        xylarblox_bus::system().map_err(|e| format!("no system bus, so {SERVICE} could not be asked: {e}"))?;
+    let properties = "org.freedesktop.DBus.Properties";
+    let value: zbus::OwnedVariant =
+        xylarblox_bus::call(&connection, SERVICE, OBJECT, properties, "Get", &(SERVICE, "Metered"))
+            .map_err(|e| format!("{SERVICE} did not answer Get(Metered): {e}"))?;
+    match u32::try_from(&value) {
+        Ok(n) => Ok(Metered::from_nm(n)),
+        Err(e) => Err(format!("{SERVICE} answered Get(Metered) with {value:?}, not a u32: {e}")),
+    }
+}
+
+/// What to act on: NetworkManager's answer, or metered. No NetworkManager means nobody asked, not
+/// that the connection is free.
+pub fn current() -> Metered {
+    match query() {
+        Ok(m) => m,
+        Err(why) => {
+            tracing::info!(target: "update", "treating the connection as metered: {why}");
+            Metered::Unknown
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_numbering_is_networkmanagers() {
+        assert_eq!(Metered::from_nm(0), Metered::Unknown);
+        assert_eq!(Metered::from_nm(1), Metered::Yes);
+        assert_eq!(Metered::from_nm(2), Metered::No);
+        assert_eq!(Metered::from_nm(3), Metered::GuessYes);
+        assert_eq!(Metered::from_nm(4), Metered::GuessNo);
+        assert_eq!(Metered::from_nm(9), Metered::Unrecognised(9));
+    }
+
+    #[test]
+    fn only_a_no_or_a_guessed_no_counts_as_unmetered() {
+        // The rule the whole module exists for. A guess-yes read as cheap is
+        // somebody's phone plan paying for 115 MB they did not ask for.
+        for m in [Metered::No, Metered::GuessNo] {
+            assert!(!m.is_metered(), "{m} must be treated as unmetered");
+        }
+        for m in [Metered::Unknown, Metered::Yes, Metered::GuessYes, Metered::Unrecognised(7)] {
+            assert!(m.is_metered(), "{m} must be treated as metered");
+        }
+    }
+
+    #[test]
+    fn a_guess_says_it_is_one_and_names_no_system_service() {
+        assert!(Metered::GuessNo.describe().contains("guess"));
+        // Somebody asking about their data allowance is not helped by a D-Bus name.
+        for m in [Metered::Unknown, Metered::Yes, Metered::No, Metered::GuessYes, Metered::GuessNo] {
+            assert!(!m.describe().contains("NetworkManager"), "{}", m.describe());
+        }
+    }
+}

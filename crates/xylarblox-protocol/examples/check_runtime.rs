@@ -1,0 +1,47 @@
+//! Run the launcher-side conformance cases against a runtime that is already
+//! listening: `cargo run -p xylarblox-protocol --features conformance --example
+//! check_runtime -- <session_dir> [--stop] [--id <runtime id>]`.
+//!
+//! `<session_dir>` holds the runtime's `ctl.sock`. The cases replace whatever
+//! launcher is attached, so point it at a runtime nothing else controls.
+//! `--stop` sends `lifecycle.stop` last. A skipped case is not a failure.
+
+use xylarblox_protocol::conformance::{run_against_runtime, Link, RuntimeOpts};
+use std::process::ExitCode;
+use std::time::Duration;
+
+fn main() -> ExitCode {
+    let mut args = std::env::args().skip(1);
+    let Some(dir) = args.next() else {
+        eprintln!("usage: check_runtime <session_dir> [--stop] [--id <runtime id>]");
+        return ExitCode::from(2);
+    };
+    let mut opts = RuntimeOpts::default();
+    while let Some(flag) = args.next() {
+        match flag.as_str() {
+            "--stop" => opts.test_stop = true,
+            "--id" => {
+                opts.manifest_id = args.next();
+                if opts.manifest_id.is_none() {
+                    eprintln!("check_runtime: --id needs a runtime id");
+                    return ExitCode::from(2);
+                }
+            }
+            other => {
+                eprintln!("check_runtime: unknown argument {other}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let dir = std::path::PathBuf::from(dir);
+    // A real runtime answers in milliseconds; five seconds is "silent".
+    let mut connect =
+        || -> std::io::Result<Link> { Link::unix(xylarblox_protocol::socket::connect(&dir)?, Duration::from_secs(5)) };
+    let report = run_against_runtime(&mut connect, &opts);
+    println!("{report}");
+    if report.ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}

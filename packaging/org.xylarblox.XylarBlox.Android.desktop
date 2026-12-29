@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=XylarBlox Android
+Comment=The engine XylarBlox runs Roblox's Android app with
+Exec=xylarblox-android
+Icon=org.xylarblox.XylarBlox.Android
+Terminal=false
+NoDisplay=true
+Categories=Game;
+StartupWMClass=XylarBlox

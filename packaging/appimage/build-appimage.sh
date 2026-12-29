@@ -40,7 +40,8 @@ while [ $# -gt 0 ]; do
 done
 
 cd "$repo"
-eval "$(packaging/version.sh)"
+version_info=$(packaging/version.sh)
+eval "$version_info"
 echo "==> building xylarblox ${XYLARBLOX_ANDROID_DESCRIBE}"
 
 need() {
@@ -227,11 +228,11 @@ install -Dm644 packaging/icon.png \
 licdir="$appdir/usr/share/licenses/xylarblox"
 # The workflow refuses to draft a release while any of these is missing.
 for notice in LICENSE NOTICE THIRD-PARTY-NOTICES.md; do
-    if [ -f "$notice" ]; then
-        install -Dm644 "$notice" "$licdir/$notice"
-    else
-        echo "warning: no $notice, so this AppImage is not fit to be given to anyone" >&2
-    fi
+    test -s "$notice"
+    install -Dm644 "$notice" "$licdir/$notice"
+done
+for notice in LICENSE-MIT LICENSE-APACHE; do
+    install -Dm644 "crates/xylarblox-protocol/$notice" "$licdir/$notice"
 done
 install -Dm644 third_party/libbadcpu/LICENSE.upstream "$licdir/libbadcpu-MIT.txt"
 install -Dm644 third_party/mcpelauncher-linker/LICENSE "$licdir/mcpelauncher-linker-MIT.txt"
@@ -594,7 +595,10 @@ ARCH="$appimage_arch" "$tools_dir/appimagetool-${appimage_arch}.AppImage" \
 if [ "${#update_args[@]}" -gt 0 ]; then
     # appimagetool writes this to the current directory, not beside the image,
     # and only warns when zsyncmake is missing. This fails instead.
-    mv "${outfile##*/}.zsync" "$outdir/"
+    if [[ ! -s $outfile.zsync ]]; then
+        mv "${outfile##*/}.zsync" "$outdir/"
+    fi
+    test -s "$outfile.zsync"
 fi
 
 chmod +x "$outfile"

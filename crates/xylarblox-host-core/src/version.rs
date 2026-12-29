@@ -32,11 +32,10 @@ const fn commit_from(stamp: Option<&str>) -> Option<&str> {
 ///
 /// **A notice, not a watermark.** Nothing reads it back and stripping it breaks
 /// nothing (AGENTS.md rules out integrity marks).
-pub const NOTICE: &str =
-    concat!(
+pub const NOTICE: &str = concat!(
     "XylarBlox Android ",
     env!("CARGO_PKG_VERSION"),
-    " — GPL-3.0-or-later — based on Cordial, https://github.com/luohoa97/cordial"
+    " — GPL-3.0-or-later — https://github.com/XylarBloxHQ/XylarBlox-Android"
 );
 
 /// Version and provenance together, for a title bar or a bug report.
@@ -172,7 +171,7 @@ mod tests {
     fn the_notice_carries_the_version_the_licence_and_the_project() {
         assert!(NOTICE.contains(VERSION), "{NOTICE} does not name this build");
         assert!(NOTICE.contains("GPL-3.0-or-later"), "{NOTICE} does not state the licence");
-        assert!(NOTICE.contains("https://github.com/luohoa97/cordial"), "{NOTICE} does not say where this came from");
+        assert!(NOTICE.contains(&format!("https://github.com/{UPSTREAM_REPO}")));
     }
 
     /// The commit never leaks into the version half of the display string.

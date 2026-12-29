@@ -61,6 +61,8 @@ jobs:
             ~/.cargo/git
           key: engine-cargo-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: engine-cargo-${{ matrix.arch }}-
+      - name: Check release metadata
+        run: python3 tools/test_release.py
       - name: Build the AppImage
         run: packaging/appimage/build-appimage.sh --outdir dist/appimage
       - name: Test the changed parts
@@ -74,7 +76,9 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: engine-${{ matrix.arch }}
-          path: dist/appimage/*.AppImage
+          path: |
+            dist/appimage/*.AppImage
+            dist/appimage/*.AppImage.zsync
           if-no-files-found: error
 
   web-windows:
@@ -139,8 +143,13 @@ jobs:
           tar --exclude-vcs --exclude=./dist --transform "s,^\.,$name," -cJf "/tmp/$name.tar.xz" .
           mv "/tmp/$name.tar.xz" dist/
           cd dist
-          test "$(ls XylarBlox-Android-*.AppImage | wc -l)" = 2
-          sha256sum * > SHA256SUMS
+          for arch in x86_64 aarch64; do
+            file="XylarBlox-Android-${GITHUB_REF_NAME#v}-$arch.AppImage"
+            test -s "$file"
+            test -s "$file.zsync"
+          done
+          sha256sum *.AppImage *.AppImage.zsync *.tar.xz > SHA256SUMS
+          sha256sum --check SHA256SUMS
       - name: Draft the release
         env:
           GH_TOKEN: ${{ github.token }}

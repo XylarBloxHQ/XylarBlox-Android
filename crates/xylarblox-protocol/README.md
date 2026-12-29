@@ -2,10 +2,8 @@
 
 The wire protocol between the [XylarBlox](https://github.com/XylarBloxHQ/XylarBlox)
 launcher and a **runtime**: the program that turns Play into a running Roblox
-client. It is `xylarblox.runtime/1`, written down in
-[`docs/runtime-spec.md`](https://github.com/luohoa97/cordial/blob/main/docs/runtime-spec.md),
-and this crate is the Rust implementation of its pieces, so a launcher and a
-runtime written by different people agree on the bytes.
+client. This crate implements `xylarblox.runtime/1`.
+The [test vectors](vectors) provide examples for other implementations.
 
 It is plain JSON lines over a Unix socket: one object per line, UTF-8, at most
 64 KiB a line. A line is a request (`m`), a reply (`ok`) or an event (`ev`).
@@ -114,13 +112,6 @@ same cases run over an in-process pair or a real socket, and
 `vectors/`. Give your streams a read timeout: a timed-out read is how "no reply"
 is observed.
 
-## The spec
-
-[`docs/runtime-spec.md`](https://github.com/luohoa97/cordial/blob/main/docs/runtime-spec.md)
-is the contract, and the crate follows it. Where the spec was ambiguous the crate
-takes the simplest reading and the spec says which. A runtime in any language
-can implement the protocol from the spec and the vectors without this crate.
-
 ## Licence
 
 Licensed under either of
@@ -128,8 +119,5 @@ Licensed under either of
 - Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
 - MIT license ([LICENSE-MIT](LICENSE-MIT))
 
-at your option. Copyright 2026 Neil Luo and Cordial contributors.
-
-This crate is the one part of XylarBlox under these terms, so that other launchers
-and runtimes can depend on it. The rest of XylarBlox is GPL-3.0-or-later.
+at your option. The licence files include the copyright notices.
 Contributions to this crate are under the same two licences.

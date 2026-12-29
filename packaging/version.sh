@@ -67,7 +67,16 @@ rest=${describe#v${version}-}
 commits=${rest%%-*}
 shorthash=${rest#*-g}
 
-printf 'XYLARBLOX_ANDROID_DESCRIBE=%s\n' "${describe#v}"
+package=${describe#v}
+if [[ ${GITHUB_REF:-} == refs/tags/v* ]]; then
+    manifest=$(sed -n 's/^version = "\([0-9.]*\)"/\1/p' Cargo.toml | head -1)
+    if [[ ! $manifest =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || $GITHUB_REF != "refs/tags/v$manifest" ]]; then
+        echo "Expected refs/tags/v$manifest, got $GITHUB_REF" >&2
+        exit 1
+    fi
+    package=$manifest
+fi
+printf 'XYLARBLOX_ANDROID_DESCRIBE=%s\n' "$package"
 printf 'XYLARBLOX_ANDROID_VERSION=%s\n' "$version"
 printf 'XYLARBLOX_ANDROID_COMMITS=%s\n' "$commits"
 printf 'XYLARBLOX_ANDROID_SHORTHASH=%s\n' "$shorthash"

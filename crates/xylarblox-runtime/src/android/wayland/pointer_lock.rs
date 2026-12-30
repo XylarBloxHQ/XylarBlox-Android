@@ -66,6 +66,23 @@ pub(super) fn no_pointer_lock() -> bool {
     *ON.get_or_init(|| std::env::var_os("XYLARBLOX_ANDROID_NO_POINTER_LOCK").is_some())
 }
 
+fn drag_takes_the_lock(
+    no_drag_lock: bool,
+    drag_lock_usable: bool,
+    camera_button_held: bool,
+    owns_pointer: bool,
+) -> bool {
+    !no_drag_lock && drag_lock_usable && camera_button_held && owns_pointer
+}
+
+/// Whether another button is held under a camera button where a lock moving
+/// focus releases every held button (Hyprland). [`DragHold`](super::drag_hold::DragHold)
+/// recovers only the camera button, so a chord takes no drag lock (ADR-060). Only
+/// taking the lock is refused; dropping one mid-drag moves focus too.
+fn chord_defeats_drag_lock(lock_moves_focus: bool, held: i32) -> bool {
+    lock_moves_focus && held & !CAMERA_BUTTONS != 0
+}
+
 fn drag_lock_usable() -> bool {
     !on_hyprland() || LOCK.frame_watch()
 }

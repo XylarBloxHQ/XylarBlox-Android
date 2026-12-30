@@ -23,6 +23,10 @@ source archive with submodules and SHA256SUMS. The XylarBlox launcher
 downloads the matching engine and verifies its checksum before installation.
 Roblox is installed separately.
 
+## GameMode
+
+The optional GameMode CPU affinity check was inspired by [Nightcap by CoderDayton](https://github.com/CoderDayton/nightcap/blob/f77701a305b70bae3253eb6dbcde78b9df353dba/docs/PERFORMANCE.md). Set `XYLARBLOX_ANDROID_GAMEMODE=auto` to withdraw the request if registration leaves fewer logical CPUs available.
+
 ## License
 
 Copyright 2026 the XylarBlox Android contributors.

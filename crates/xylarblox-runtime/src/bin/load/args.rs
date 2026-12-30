@@ -193,6 +193,8 @@ env:
                                      key; this variable overrules it
   XYLARBLOX_ANDROID_GAMEMODE=0                 do not ask Feral GameMode to raise the CPU
                                      governor and priority for this process.
+                                     auto withdraws the request if fewer CPUs
+                                     remain available after registration.
                                      On by default; a machine without gamemoded
                                      says so once and carries on
   XYLARBLOX_ANDROID_WORKER_NICE=<n>            lower Roblox's RBX Worker threads by n (0

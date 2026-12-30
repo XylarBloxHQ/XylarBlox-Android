@@ -2279,6 +2279,24 @@ mod tests {
     }
 
     #[test]
+    fn chat_transparency_is_scoped_to_the_lowered_canvas_and_preserves_fallback_boxes() {
+        let (selectors, rule) = include_str!("canvas.css").split_once('{').unwrap();
+        let host = ".xylarblox-engine-host.xylarblox-canvas-below";
+        let names: Vec<_> = selectors.split(',').map(str::trim).collect();
+        assert!(names.iter().all(|name| name.starts_with(host)));
+        for layer in [
+            ".xylarblox-canvas-layer",
+            ".xylarblox-editor:not(.xylarblox-text-fallback)",
+            ".xylarblox-editor-multiline-scroll:not(.xylarblox-text-fallback)",
+            ".xylarblox-editor-multiline",
+            ".xylarblox-editor-multiline text",
+        ] {
+            assert!(names.contains(&format!("{host} {layer}").as_str()));
+        }
+        assert!(rule.contains("background-color: transparent;") && rule.contains("background-image: none;"));
+    }
+
+    #[test]
     fn the_box_colour_reaches_the_multiline_widget_itself() {
         // A `GtkTextView` draws its text in its own node's colour, so a rule
         // that names only the `text` child leaves the theme's colour on it --

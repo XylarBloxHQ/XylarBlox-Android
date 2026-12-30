@@ -322,11 +322,18 @@ pub fn transcode_region(
     if dst.len() < bw * bh * bb {
         return Err(format!("destination has {} bytes, region needs {}", dst.len(), bw * bh * bb));
     }
+    let mut previous: &[u8] = &[];
+    let mut encoded = [0u8; 16];
     let mut px = [[0u8; 4]; 16];
     for by in 0..bh {
         for bx in 0..bw {
             let s = &src.data[(by * src.row_blocks + bx) * bb..][..bb];
-            let d = &mut dst[(by * bw + bx) * bb..][..bb];
+            let output = &mut dst[(by * bw + bx) * bb..][..bb];
+            if s == previous {
+                output.copy_from_slice(&encoded[..bb]);
+                continue;
+            }
+            let d = &mut encoded[..bb];
             match format {
                 EtcFormat::Rgb8 | EtcFormat::Rgb8A1 => {
                     let punch = format == EtcFormat::Rgb8A1;
@@ -335,12 +342,19 @@ pub fn transcode_region(
                 }
                 EtcFormat::Rgba8 => {
                     decode_etc2_rgb(&s[8..16], false, &mut px);
-                    decode_eac_alpha(&s[0..8], &mut px);
-                    d[0..8].copy_from_slice(&bc4(&px.map(|p| p[3])));
+                    let alpha = if s[1] >> 4 == 0 {
+                        [s[0], s[0], 0, 0, 0, 0, 0, 0]
+                    } else {
+                        decode_eac_alpha(&s[0..8], &mut px);
+                        bc4(&px.map(|p| p[3]))
+                    };
+                    d[..8].copy_from_slice(&alpha);
                     d[8..16].copy_from_slice(&bc1(&px, false));
                 }
                 _ => return Err(format!("{format:?} is not re-encoded as BC")),
             }
+            previous = s;
+            output.copy_from_slice(d);
         }
     }
     Ok(())
@@ -418,6 +432,40 @@ pub fn decode_region(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zero_alpha_multiplier_preserves_all_constant_values() {
+        for base in 0..=255u8 {
+            let mut input = [255; 16];
+            input[0] = base;
+            input[1] = base & 15;
+            let surface = Surface { data: &input, row_blocks: 1, rows_of_blocks: 1 };
+            let mut output = [0; 16];
+            transcode_region(EtcFormat::Rgba8, &surface, 4, 4, &mut output).unwrap();
+            assert_eq!(&output[..8], &super::super::bc_encode::bc4(&[base; 16]));
+        }
+    }
+
+    #[test]
+    fn repeated_blocks_match_independent_encodes_across_padded_rows() {
+        for format in [EtcFormat::Rgba8, EtcFormat::Rgb8, EtcFormat::Rgb8A1] {
+            let size = format.block_bytes();
+            let mut input = vec![0u8; size * 10];
+            for (block, byte) in input.chunks_exact_mut(size).zip([0, 0, 19, 19, 47, 19, 0, 203, 203, 91]) {
+                block.fill(byte);
+            }
+            let source = Surface { data: &input, row_blocks: 5, rows_of_blocks: 2 };
+            let mut output = vec![0u8; size * 8];
+            transcode_region(format, &source, 15, 7, &mut output).unwrap();
+            for (i, block) in output.chunks_exact(size).enumerate() {
+                let offset = (i + i / 4) * size;
+                let single = Surface { data: &input[offset..offset + size], row_blocks: 1, rows_of_blocks: 1 };
+                let mut expected = [0u8; 16];
+                transcode_region(format, &single, 4, 4, &mut expected).unwrap();
+                assert_eq!(block, &expected[..size]);
+            }
+        }
+    }
 
     type Vector = (&'static str, &'static str, &'static [u8], &'static [u8]);
 

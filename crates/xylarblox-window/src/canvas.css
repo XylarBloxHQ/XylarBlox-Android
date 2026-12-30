@@ -1,5 +1,9 @@
 .xylarblox-engine-host.xylarblox-canvas-below,
-.xylarblox-engine-host.xylarblox-canvas-below .xylarblox-canvas-layer {
+.xylarblox-engine-host.xylarblox-canvas-below .xylarblox-canvas-layer,
+.xylarblox-engine-host.xylarblox-canvas-below .xylarblox-editor:not(.xylarblox-text-fallback),
+.xylarblox-engine-host.xylarblox-canvas-below .xylarblox-editor-multiline-scroll:not(.xylarblox-text-fallback),
+.xylarblox-engine-host.xylarblox-canvas-below .xylarblox-editor-multiline,
+.xylarblox-engine-host.xylarblox-canvas-below .xylarblox-editor-multiline text {
     background-color: transparent;
     background-image: none;
 }

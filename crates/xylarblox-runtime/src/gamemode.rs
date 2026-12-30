@@ -87,7 +87,12 @@ fn enabled_for(v: Option<&str>) -> bool {
 
 /// CPU threads the calling thread may run on. gamemoded pins all alike.
 fn cpus() -> usize {
-    std::thread::available_parallelism().map_or(1, |n| n.get())
+    let mut mask = unsafe { std::mem::zeroed::<libc::cpu_set_t>() };
+    if unsafe { libc::sched_getaffinity(0, std::mem::size_of_val(&mask), &mut mask) } == 0 {
+        unsafe { libc::CPU_COUNT(&mask) as usize }
+    } else {
+        0
+    }
 }
 
 /// Warned about at or below this. gamemoded will not pin below four, so four is
@@ -96,7 +101,7 @@ const FEW_CPUS: usize = 4;
 
 /// What to say when registering left fewer CPU threads than there were.
 fn limit_notice(before: usize, after: usize) -> Option<(Level, String)> {
-    if after >= before {
+    if after == 0 || after >= before {
         return None;
     }
     let level = if after <= FEW_CPUS { Level::WARN } else { Level::INFO };
@@ -115,6 +120,18 @@ fn reconcile(
     cpus: &dyn Fn() -> usize,
     say: &dyn Fn(String),
 ) -> Option<String> {
+    let guard = std::env::var("XYLARBLOX_ANDROID_GAMEMODE").is_ok_and(|v| v.trim() == "auto");
+    reconcile_with_guard(st, want, call, cpus, say, guard)
+}
+
+fn reconcile_with_guard(
+    st: &mut State,
+    want: bool,
+    call: &dyn Fn(&str) -> Result<i32, String>,
+    cpus: &dyn Fn() -> usize,
+    say: &dyn Fn(String),
+    guard: bool,
+) -> Option<String> {
     if want == st.registered {
         return None;
     }
@@ -130,6 +147,19 @@ fn reconcile(
                 ));
                 // gamemoded has set the affinity by the time it replies.
                 match limit_notice(before, cpus()) {
+                    Some((_, line)) if guard => {
+                        let outcome = match call("UnregisterGame") {
+                            Ok(0) => {
+                                st.registered = false;
+                                "withdrew the GameMode request".to_owned()
+                            }
+                            Ok(rc) => format!("could not withdraw GameMode (rc {rc})"),
+                            Err(error) => format!("could not withdraw GameMode ({error})"),
+                        };
+                        let message = format!("{line}, {outcome}");
+                        say(message.clone());
+                        return Some(message);
+                    }
                     Some((Level::WARN, line)) => tracing::warn!(target: "gamemode", "{line}"),
                     Some((_, line)) => say(line),
                     None => {}
@@ -342,6 +372,25 @@ mod tests {
         };
         reconcile(&mut fresh(), true, &pinning, &|| cpus.get(), &|line| said.borrow_mut().push(line));
         assert!(said.borrow().iter().any(|l| l.contains("8 of 12 CPU threads")), "{:?}", said.borrow());
+    }
+
+    #[test]
+    fn auto_withdraws_only_our_own_registration_on_a_confirmed_cpu_limit() {
+        for (after, guard, release, registered) in
+            [(4, true, 0, false), (4, true, -1, true), (4, false, 0, true), (0, true, 0, true), (16, true, 0, true)]
+        {
+            let count = Cell::new(16);
+            let mut st = fresh();
+            let daemon = Fake::new(Ok(0));
+            let call = |method: &str| {
+                count.set(after);
+                daemon.call(method)?;
+                Ok(if method == "RegisterGame" { 0 } else { release })
+            };
+            reconcile_with_guard(&mut st, true, &call, &|| count.get(), &quiet, guard);
+            assert_eq!(st.registered, registered);
+            assert_eq!(daemon.calls().len(), if guard && after == 4 { 2 } else { 1 });
+        }
     }
 
     #[test]

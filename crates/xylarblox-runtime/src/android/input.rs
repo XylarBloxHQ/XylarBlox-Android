@@ -10,6 +10,33 @@ use std::sync::Mutex;
 
 use super::{canvas_size, looper, trace};
 
+pub(super) fn drag_lock_opted_in() -> bool {
+    static ALLOWED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ALLOWED.get_or_init(|| {
+        drag_lock_requested(
+            std::env::var("XYLARBLOX_ANDROID_DRAG_LOCK").ok().as_deref(),
+            std::env::var_os("XYLARBLOX_ANDROID_NO_DRAG_LOCK").is_some(),
+        )
+    })
+}
+
+fn drag_lock_requested(value: Option<&str>, blocked: bool) -> bool {
+    value == Some("1") && !blocked
+}
+
+#[cfg(test)]
+mod drag_lock_tests {
+    use super::drag_lock_requested;
+
+    #[test]
+    fn only_explicit_opt_in_enables_button_based_capture() {
+        assert!(!drag_lock_requested(None, false));
+        assert!(!drag_lock_requested(Some("0"), false));
+        assert!(drag_lock_requested(Some("1"), false));
+        assert!(!drag_lock_requested(Some("1"), true));
+    }
+}
+
 mod gamepad;
 mod keyboard;
 mod mouse;

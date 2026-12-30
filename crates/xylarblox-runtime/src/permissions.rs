@@ -115,16 +115,15 @@ pub fn arm(symbol: impl Fn(&str) -> Option<*mut c_void>) {
         return;
     };
     let configured = std::env::var_os(DUAL_RESPONSE_ENV);
-    let dual_response = dual_response_enabled(configured.as_deref());
-    let publish = if dual_response { symbol(PUBLISH_RESPONSE_NATIVE) } else { None };
-    if dual_response && publish.is_none() {
+    let publish_requested = dual_response_enabled(configured.as_deref());
+    let publish = publish_requested.then(|| symbol(PUBLISH_RESPONSE_NATIVE)).flatten();
+    if publish_requested && publish.is_none() {
         tracing::warn!(
             target: "permissions",
-            "protocol+async delivery is enabled, but \
-             publishProtocolMethodResponseRaw is not exported; no permission handlers were bound"
+            "publishProtocolMethodResponseRaw is not exported; using async permission responses"
         );
-        return;
     }
+    let dual_response = publish.is_some();
     tracing::debug!(
         target: "permissions",
         "response delivery mode {}",

@@ -66,38 +66,8 @@ pub(super) fn no_pointer_lock() -> bool {
     *ON.get_or_init(|| std::env::var_os("XYLARBLOX_ANDROID_NO_POINTER_LOCK").is_some())
 }
 
-/// Whether a held camera button asks for the pointer lock. Pure, so the Hyprland case
-/// can be tested without a compositor.
-fn drag_takes_the_lock(
-    no_drag_lock: bool,
-    drag_lock_usable: bool,
-    camera_button_held: bool,
-    owns_pointer: bool,
-) -> bool {
-    !no_drag_lock && drag_lock_usable && camera_button_held && owns_pointer
-}
-
-/// Whether another button is held under a camera button where a lock moving
-/// focus releases every held button (Hyprland). [`DragHold`](super::drag_hold::DragHold)
-/// recovers only the camera button, so a chord takes no drag lock (ADR-060). Only
-/// taking the lock is refused; dropping one mid-drag moves focus too.
-fn chord_defeats_drag_lock(lock_moves_focus: bool, held: i32) -> bool {
-    lock_moves_focus && held & !CAMERA_BUTTONS != 0
-}
-
-/// Whether a held camera button may ask for the lock. Not on Hyprland without a
-/// version-5 pointer, where the button coming up is never reported and the drag
-/// would last until the next click. `XYLARBLOX_ANDROID_DRAG_LOCK=0` turns it off there.
 fn drag_lock_usable() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    let allowed =
-        *ON.get_or_init(|| drag_lock_allowed(on_hyprland(), std::env::var("XYLARBLOX_ANDROID_DRAG_LOCK").ok().as_deref()));
-    allowed && (!on_hyprland() || LOCK.frame_watch())
-}
-
-/// The environment half of [`drag_lock_usable`], pure so it can be tested.
-pub(super) fn drag_lock_allowed(hyprland: bool, var: Option<&str>) -> bool {
-    !(hyprland && var == Some("0"))
+    !on_hyprland() || LOCK.frame_watch()
 }
 
 /// Whether the compositor is Hyprland, by the two variables `constrain_toplevel` reads
@@ -117,12 +87,8 @@ fn hyprland_from(current_desktop: &str, session_desktop: &str, has_signature: bo
         || has_signature
 }
 
-/// `XYLARBLOX_ANDROID_NO_DRAG_LOCK=1`: leave the engine's own request as the only thing that
-/// captures the pointer. The drag lock is XylarBlox's policy, and this tells the two
-/// apart in a trace.
 pub(super) fn no_drag_lock() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("XYLARBLOX_ANDROID_NO_DRAG_LOCK").is_some())
+    !crate::android::input::drag_lock_opted_in()
 }
 
 /// `XYLARBLOX_ANDROID_FORCE_POINTER_LOCK=1`: ask for the lock with no button held, to get
@@ -625,15 +591,6 @@ mod tests {
         assert!(!drag_takes_the_lock(true, true, true, true), "XYLARBLOX_ANDROID_NO_DRAG_LOCK");
         assert!(!drag_takes_the_lock(false, true, false, true), "no camera button down");
         assert!(!drag_takes_the_lock(false, true, true, false), "the pointer is not the engine's");
-    }
-
-    /// `XYLARBLOX_ANDROID_DRAG_LOCK=1` used to mean something and no longer does.
-    #[test]
-    fn the_drag_lock_variable_only_turns_it_off_and_only_on_hyprland() {
-        assert!(drag_lock_allowed(true, None));
-        assert!(drag_lock_allowed(true, Some("1")));
-        assert!(!drag_lock_allowed(true, Some("0")));
-        assert!(drag_lock_allowed(false, Some("0")), "other compositors never lost the drag lock");
     }
 
     /// On the toplevel that is the canvas point plus the header bar, whoever owned the

@@ -151,8 +151,8 @@ env:
                                      for the capture path; it still polls and
                                      traces the engine's own request, so a
                                      control run says what it would have done
-  XYLARBLOX_ANDROID_NO_DRAG_LOCK=1             capture only when the engine asks, not
-                                     while a right/middle button is held
+  XYLARBLOX_ANDROID_DRAG_LOCK=1                also capture during right/middle dragging
+  XYLARBLOX_ANDROID_NO_DRAG_LOCK=1             override DRAG_LOCK; leave capture to Roblox
   XYLARBLOX_ANDROID_NO_CLOSE_EXIT=1            closing the window does not end the
                                      process — the old behaviour, kept as the
                                      control for the close path. SIGTERM and

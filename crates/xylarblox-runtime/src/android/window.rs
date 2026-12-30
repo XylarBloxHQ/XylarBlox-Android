@@ -844,7 +844,11 @@ impl HostWindow {
         static SWITCHES: std::sync::OnceLock<(bool, bool, bool)> = std::sync::OnceLock::new();
         let &(no_drag_lock, force, no_pointer_lock) = SWITCHES.get_or_init(|| {
             let on = |name| std::env::var_os(name).is_some();
-            (on("XYLARBLOX_ANDROID_NO_DRAG_LOCK"), on("XYLARBLOX_ANDROID_FORCE_POINTER_LOCK"), on("XYLARBLOX_ANDROID_NO_POINTER_LOCK"))
+            (
+                !super::input::drag_lock_opted_in(),
+                on("XYLARBLOX_ANDROID_FORCE_POINTER_LOCK"),
+                on("XYLARBLOX_ANDROID_NO_POINTER_LOCK"),
+            )
         });
 
         if no_pointer_lock {

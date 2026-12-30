@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use super::libs::{WlClient, WlEgl};
 use super::pointer::{canvas_scale, pack_pointer_position, to_pixels};
-use super::pointer_lock::{drag_lock_allowed, no_drag_lock, no_pointer_lock, on_hyprland};
+use super::pointer_lock::{no_drag_lock, no_pointer_lock, on_hyprland};
 use super::protocol::{
     no_canvas_clamp, RegistryListener, SeatListener, TextInputListener, TouchListener, WlInterface,
     IDLE_INHIBIT_MANAGER_INTERFACE, POINTER_CONSTRAINTS_INTERFACE, RELATIVE_POINTER_MANAGER_INTERFACE,
@@ -603,11 +603,7 @@ fn seat_devices(registry: &Registry, core: &Core) -> (u32, *mut c_void, *mut c_v
     // Hyprland only, when the drag lock is wanted: a second pointer at version 5,
     // because the first is version 1 and is sent no frames (see [`DragHold`]).
     // Seat bound now because the registry is not kept.
-    let watch_seat = if on_hyprland()
-        && drag_lock_allowed(true, std::env::var("XYLARBLOX_ANDROID_DRAG_LOCK").ok().as_deref())
-        && !no_drag_lock()
-        && seat_ver >= 5
-    {
+    let watch_seat = if on_hyprland() && !no_drag_lock() && seat_ver >= 5 {
         registry.bind(seat_name, 5, seat_ver, unsafe { &*wl.seat_interface }, "wl_seat")
     } else {
         std::ptr::null_mut()

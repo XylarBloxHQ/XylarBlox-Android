@@ -661,6 +661,7 @@ impl HostWindow {
         // A `GtkDrawingArea` with no draw function paints nothing, so the themed
         // window background shows through, as ADR-011 asks behind the canvas.
         let canvas = gtk::DrawingArea::new();
+        canvas.add_css_class("xylarblox-canvas-layer");
         canvas.set_hexpand(true);
         canvas.set_vexpand(true);
         // **This does nothing over the engine.** The canvas is punched out of
@@ -716,12 +717,6 @@ impl HostWindow {
                  color: @headerbar_fg_color; \
                  background-image: none; \
              } \
-             .xylarblox-engine-host.xylarblox-canvas-below, \
-             .xylarblox-engine-host.xylarblox-canvas-below toolbarview, \
-             .xylarblox-engine-host.xylarblox-canvas-below overlay { \
-                 background-color: transparent; \
-                 background-image: none; \
-             } \
              .xylarblox-editor { \
                  background: none; \
                  background-image: none; \
@@ -765,6 +760,13 @@ impl HostWindow {
             &css,
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
+        let canvas_css = gtk::CssProvider::new();
+        canvas_css.load_from_string(include_str!("canvas.css"));
+        gtk::style_context_add_provider_for_display(
+            &WidgetExt::display(&host.window),
+            &canvas_css,
+            gtk::STYLE_PROVIDER_PRIORITY_USER + 1,
+        );
         // After the main sheet at the same priority, so where both name the same
         // property this one wins, as it did when it was appended to it.
         host.compact_css.load_from_string(if title_bar == crate::title_bar::TitleBar::Compact {
@@ -799,11 +801,14 @@ impl HostWindow {
         toolbar.add_top_bar(&header);
         let overlay = gtk::Overlay::new();
         overlay.set_child(Some(content));
+        overlay.add_css_class("xylarblox-canvas-layer");
+        toolbar.add_css_class("xylarblox-canvas-layer");
         let row_on_demand = can_uncover_the_row();
         let anchor = install_visibility_anchor(&toolbar, row_on_demand.then_some(&overlay));
         let text_layer = gtk::Fixed::new();
         // **Off unless an editor is up.** A `GtkFixed` is picked over its whole
         // allocation, so a targetable one would swallow every pointer event.
+        text_layer.add_css_class("xylarblox-canvas-layer");
         text_layer.set_can_target(false);
         text_layer.set_hexpand(true);
         text_layer.set_vexpand(true);
